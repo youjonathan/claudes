@@ -111,7 +111,12 @@ purge_account() { # suffix datadir
     mv "$datadir" "$aside" || return 1
     # again, for a copy that opened in the meantime
     if ! users="$(datadir_users "$datadir")" || [ -n "$users" ]; then
-      [ -e "$datadir" ] || mv "$aside" "$datadir"
+      if [ -e "$datadir" ]; then
+        echo "ERROR: Claude $suffix opened during the purge and started a new, empty data folder. Its old data is kept in $aside."
+        echo "To keep the old data, quit Claude $suffix and move that folder back to $datadir. Another purge deletes both."
+        return 1
+      fi
+      mv "$aside" "$datadir"
       in_use_error "$suffix" "${users:-unknown}"
       return 1
     fi

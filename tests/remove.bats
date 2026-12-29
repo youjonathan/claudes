@@ -259,3 +259,17 @@ STUB
   [ "$status" -eq 0 ]
   assert_purged
 }
+
+@test "a copy that opens and makes a new folder just before the delete: the old data is kept and the message says where" {
+  account_w
+  cat > "$T/bin/mv" <<'STUB'
+#!/bin/bash
+/bin/mv "$@"
+case "$1" in */Claude-Acct-W) mkdir "$1"; echo "600 1 $CLAUDES_APP_SRC/Contents/MacOS/Claude --user-data-dir=$1" >> "$PSFIX";; esac
+STUB
+  chmod +x "$T/bin/mv"
+  run "$REPO/bin/claudes" remove W --purge
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"old data is kept in "*"Claude-Acct-W~purging"* ]]
+  [ -n "$(ls -A "$HOME/Library/Application Support/Claude-Acct-W~purging")" ]
+}
