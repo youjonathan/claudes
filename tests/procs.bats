@@ -284,3 +284,14 @@ stopfix() {
   [ $((SECONDS - start)) -lt 2 ]
   [[ "$output" == *"100"* ]]
 }
+
+@test "stop_datadir stops every copy running on the folder, not only the first" {
+  stopfix
+  add_proc 300 1 "$APP/Contents/MacOS/Claude --user-data-dir=$SUP/Work"
+  run stop_datadir "$SUP/Work" 2
+  [ "$status" -eq 0 ]
+  grep -q '^TERM 100$' "$KILLLOG"
+  grep -q '^TERM 300$' "$KILLLOG"
+  ! datadir_running "$SUP/Work"
+  datadir_running "$SUP/Other"
+}

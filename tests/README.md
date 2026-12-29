@@ -11,7 +11,8 @@ folders. External commands such as `ps`, `launchctl` and `curl` are reached thro
 (`PlistBuddy` and `lsregister` are called by full path), so a test puts a stub script first on
 `PATH` (the stub records its arguments to a file the test can read). The paths the update code
 uses are environment variables that a test points at a temp dir. `lib/instance.sh` (building and
-removing launchers) uses `$HOME` directly and has no tests.
+removing launchers) uses `$HOME` directly. `tests/remove.bats` gives it a temp `HOME` and covers removing;
+building has no tests.
 
 - Paths: `CLAUDES_APP_SRC`, `CLAUDES_APPS_DIR`, `CLAUDES_SUPPORT_DIR`, `CLAUDES_SHIPIT_DIR`,
   `CLAUDES_MANAGED_PREFS_DIR`, `CLAUDES_LAUNCHAGENTS_DIR`, `CLAUDES_STATE_DIR`, `CLAUDES_LOG_DIR`,

@@ -243,13 +243,16 @@ fullscreen_pids() {
   return 0
 }
 
-# DATADIR -> main pid of the running copy, or nothing
-_idle_main_pid() {
-  local p d
-  while IFS=$'\t' read -r p d; do
-    [ "$d" = "$1" ] && { printf '%s\n' "$p"; return 0; }
-  done < <(claude_main_procs 2>/dev/null)
-  return 0
+# DATADIR -> main pids of every running copy on the folder, space separated on one line, or nothing
+_idle_main_pids() {
+  local pids; pids="$(datadir_main_pids "$1" 2>/dev/null | sort -n)"
+  [ -z "$pids" ] || echo $pids
+}
+
+# "PIDS" -> total CPU seconds of Claude Code under all those main processes
+_idle_cpu_seconds() {
+  local p
+  for p in $1; do claude_code_cpu_seconds "$p"; done | awk '{ s += $1 } END { printf "%.2f\n", s + 0 }'
 }
 
 # DATADIR -> newest change time (epoch) of the Claude Code session files local_*.json, or nothing
@@ -281,21 +284,23 @@ _idle_log() {
   if declare -F _update_trim_log >/dev/null; then _update_trim_log "$CLAUDES_LOG_DIR/update.log"; fi
 }
 
-# DATADIR -> status 0 when idle; prints a short plain reason on stdout when busy; not running -> idle.
+# DATADIR -> status 0 when every copy on the folder is idle; prints a short plain reason on stdout when busy; not running -> idle.
 # Copies Claude's own idle rules in order: window in front, full screen, session files, CPU.
 # A rule that cannot run (lsappinfo or the full-screen helper failing) counts as busy and is logged, except in
 # a dry run (CLAUDES_IDLE_READONLY=1), where idle_rules_report says so instead.
 account_idle() {
-  local dir="$1" pid front frc=0 fs newest c1 c2 delta reason
-  pid="$(_idle_main_pid "$dir")"
-  [ -n "$pid" ] || return 0
+  local dir="$1" pids pid front frc=0 fs newest c1 c2 delta reason
+  pids="$(_idle_main_pids "$dir")"
+  [ -n "$pids" ] || return 0
 
   front="$(front_app_pid)" || frc=$?
   if [ "$frc" = 0 ]; then
-    if [ "$front" = "$pid" ]; then
-      echo "its window is in front"
-      return 1
-    fi
+    for pid in $pids; do
+      if [ "$front" = "$pid" ]; then
+        echo "its window is in front"
+        return 1
+      fi
+    done
   elif [ "$frc" = 1 ]; then
     :   # lsappinfo works but no app is in front, so no Claude window is
   elif [ "${CLAUDES_IDLE_READONLY:-0}" != 1 ]; then
@@ -315,10 +320,12 @@ account_idle() {
   else
     fs=""
   fi
-  if grep -Fxq -- "$pid" <<<"$fs"; then
-    echo "a window is full screen"
-    return 1
-  fi
+  for pid in $pids; do
+    if grep -Fxq -- "$pid" <<<"$fs"; then
+      echo "a window is full screen"
+      return 1
+    fi
+  done
 
   newest="$(_newest_code_session "$dir")"
   if [ -n "$newest" ] && _recent_minutes "$newest"; then
@@ -332,9 +339,9 @@ account_idle() {
     return 1
   fi
 
-  c1="$(claude_code_cpu_seconds "$pid")"
+  c1="$(_idle_cpu_seconds "$pids")"
   claudes_sleep "$CLAUDES_CPU_SAMPLE"
-  c2="$(claude_code_cpu_seconds "$pid")"
+  c2="$(_idle_cpu_seconds "$pids")"
   delta="$(awk -v a="$c1" -v b="$c2" 'BEGIN { printf "%.2f\n", b - a }')"
   if awk -v d="$delta" -v m="$CLAUDES_CPU_IDLE" 'BEGIN { exit !(d > m) }'; then
     echo "Claude Code used $(awk -v d="$delta" 'BEGIN { printf "%.0f", d }')s of CPU in ${CLAUDES_CPU_SAMPLE}s"
@@ -346,7 +353,7 @@ account_idle() {
 # -> path of the file holding when each account was first seen idle
 _idle_since_file() { echo "$CLAUDES_STATE_DIR/idle-since"; }
 
-# DATADIR MAINPID -> epoch of the line for exactly that folder and pid, or nothing
+# DATADIR "MAINPIDS" -> epoch of the line for exactly that folder and those pids, or nothing
 _idle_since_get() {
   local f; f="$(_idle_since_file)"
   [ -f "$f" ] || return 0
@@ -365,7 +372,7 @@ _idle_since_lock() {
 }
 _idle_since_unlock() { rmdir "$CLAUDES_STATE_DIR/idle-since.lock" 2>/dev/null || true; }
 
-# DATADIR [MAINPID EPOCH] -> drop the folder's line, then add MAINPID/EPOCH when given
+# DATADIR ["MAINPIDS" EPOCH] -> drop the folder's line, then add MAINPIDS/EPOCH when given
 _idle_since_set() {
   local f tmp; f="$(_idle_since_file)"
   [ -n "${3:-}" ] || [ -f "$f" ] || return 0
@@ -383,9 +390,9 @@ _idle_since_set() {
 # prints why (the busy reason, or "quiet for M of 10 minutes") and returns 1. Not running -> 0.
 # CLAUDES_IDLE_READONLY=1 reads idle-since but never writes it.
 account_idle_settled() {
-  local dir="$1" pid reason since now elapsed ro="${CLAUDES_IDLE_READONLY:-0}"
-  pid="$(_idle_main_pid "$dir")"
-  if [ -z "$pid" ]; then
+  local dir="$1" pids reason since now elapsed ro="${CLAUDES_IDLE_READONLY:-0}"
+  pids="$(_idle_main_pids "$dir")"
+  if [ -z "$pids" ]; then
     [ "$ro" = 1 ] || _idle_since_set "$dir"
     return 0
   fi
@@ -395,10 +402,10 @@ account_idle_settled() {
     return 1
   fi
   now="$(claudes_now)"
-  since="$(_idle_since_get "$dir" "$pid")"
+  since="$(_idle_since_get "$dir" "$pids")"
   if [ -z "$since" ]; then
     since="$now"
-    [ "$ro" = 1 ] || _idle_since_set "$dir" "$pid" "$now"
+    [ "$ro" = 1 ] || _idle_since_set "$dir" "$pids" "$now"
   fi
   elapsed=$(( now - since ))
   [ "$elapsed" -lt 0 ] && elapsed=0

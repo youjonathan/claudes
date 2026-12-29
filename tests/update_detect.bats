@@ -641,6 +641,45 @@ TABLE
   [ -z "$output" ]
 }
 
+# two copies on one folder: 100 and 200
+mktwo() { mkrunning; printf '200\t%s\n' "$(DD)" >> "$T/mainprocs"; }
+
+@test "account_idle: a second copy on the folder in front or full screen makes the account busy" {
+  mktwo
+  echo 200 > "$T/front"
+  run account_idle "$(DD)"
+  [ "$status" -eq 1 ]
+  [ "$output" = "its window is in front" ]
+  echo 999 > "$T/front"; echo 200 > "$T/fs-pids"
+  run account_idle "$(DD)"
+  [ "$status" -eq 1 ]
+  [ "$output" = "a window is full screen" ]
+}
+
+@test "account_idle: CPU used under a second copy on the folder makes the account busy" {
+  mktwo
+  cat > "$T/procs" <<TABLE
+100 1 5:00.00 $CLAUDES_APP_SRC/Contents/MacOS/Claude
+200 1 5:00.00 $CLAUDES_APP_SRC/Contents/MacOS/Claude
+201 200 0:10.00 /x/claude-code/1/claude --foo
+TABLE
+  sed 's/^201 200 0:10.00/201 200 0:30.00/' "$T/procs" > "$T/procs2"
+  CLAUDES_CPU_SAMPLE=20 CLAUDES_CPU_IDLE=2 run account_idle "$(DD)"
+  [ "$status" -eq 1 ]
+  [ "$output" = "Claude Code used 20s of CPU in 20s" ]
+}
+
+@test "settled: a second copy opening on the folder restarts the countdown" {
+  mkrunning
+  fake_now 1000
+  account_idle_settled "$(DD)" || true
+  printf '200\t%s\n' "$(DD)" >> "$T/mainprocs"
+  fake_now 1700
+  run account_idle_settled "$(DD)"
+  [ "$status" -eq 1 ]
+  [ "$output" = "quiet for 0 of 10 minutes" ]
+}
+
 # ---- account_idle_settled ----
 IS() { echo "$CLAUDES_STATE_DIR/idle-since"; }
 

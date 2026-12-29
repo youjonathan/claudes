@@ -25,13 +25,19 @@ claude_main_procs() {
   done < <(_procs_ps)
 }
 
-# DATADIR -> main PID for exactly that folder; nothing and status 1 if none
-datadir_main_pid() {
+# DATADIR -> every main PID for exactly that folder, one per line
+datadir_main_pids() {
   local want="$1" pid dd
   while IFS=$'\t' read -r pid dd; do
-    if [ "$dd" = "$want" ]; then echo "$pid"; return 0; fi
+    if [ "$dd" = "$want" ]; then echo "$pid"; fi
   done < <(claude_main_procs)
-  return 1
+}
+
+# DATADIR -> the first main PID for exactly that folder; nothing and status 1 if none
+datadir_main_pid() {
+  local pids; pids="$(datadir_main_pids "$1")"
+  [ -n "$pids" ] || return 1
+  echo "${pids%%$'\n'*}"
 }
 
 # DATADIR -> status 0 if a main process runs with that folder, else 1
@@ -60,6 +66,21 @@ crashpad_pids() {
       *" $want"|*" $want "*) echo "$pid";;
     esac
   done < <(_procs_ps)
+}
+
+# DATADIR -> pids of everything still using the folder, one per line: its main processes, and any process whose
+# command line has it as --user-data-dir or names a path inside it. Status 1 if the process list cannot be read,
+# so no output means "free" only with status 0. Call it before deleting a data folder.
+datadir_users() {
+  local snap
+  snap="$(ps -axww -o pid=,command= 2>/dev/null)" && [ -n "$snap" ] || return 1
+  {
+    datadir_main_pids "$1"
+    printf '%s\n' "$snap" | DD="$1" LC_ALL=C awk '
+      BEGIN { dd = tolower(ENVIRON["DD"]) }
+      { line = tolower($0) " "
+        if (index(line, "--user-data-dir=" dd " ") || index(line, dd "/")) print $1 }'
+  } | sort -un
 }
 
 # MAINPID -> main pid plus its descendants that live inside $CLAUDES_APP_SRC (never Squirrel/ShipIt)
@@ -120,13 +141,15 @@ _procs_alive() {
   } | sort -un
 }
 
-# DATADIR [TIMEOUT] -> SIGTERM then SIGKILL the copy and its Claude-owned tree; 0 when gone, 1 if still alive; never signals ShipIt
+# DATADIR [TIMEOUT] -> SIGTERM then SIGKILL every copy on that folder and its Claude-owned tree; 0 when gone, 1 if still alive; never signals ShipIt
 stop_datadir() {
-  local datadir="$1" timeout="${2:-$CLAUDES_STOP_TIMEOUT}" main tracked rec alive killable p now want t0
-  main="$(datadir_main_pid "$datadir")" || return 0
-  tracked="$(_procs_owned "$main" | tr '\n' ' ')"
+  local datadir="$1" timeout="${2:-$CLAUDES_STOP_TIMEOUT}" mains main tracked rec alive killable p now want t0
+  mains="$(datadir_main_pids "$datadir")"
+  [ -n "$mains" ] || return 0
+  tracked="$(for main in $mains; do _procs_owned "$main"; done | tr '\n' ' ')"
   rec="$(_procs_record "$tracked")"
-  _procs_signal TERM "$main"
+  # shellcheck disable=SC2086
+  _procs_signal TERM $mains
   t0="$(claudes_now)"
   while :; do
     alive="$(_procs_alive "$rec" "$datadir")"
