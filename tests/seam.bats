@@ -19,7 +19,7 @@ setup() {
 
 @test "every contract function is defined" {
   run bash -c 'set -euo pipefail; for f in common config instance procs update_detect release install update watch; do source "$1/lib/$f.sh"; done
-    for fn in claudes_sleep claude_main_procs datadir_main_pid datadir_running proc_tree crashpad_pids stop_datadir \
+    for fn in claudes_sleep claude_main_procs datadir_main_pids datadir_main_pid datadir_running datadir_users proc_tree crashpad_pids stop_datadir \
       installed_build shipit_waiting staged_bundle_path staged_build update_state shipit_log_size shipit_log_since \
       auto_updates_blocked known_accounts launcher_for marker_says_update_quit marker_age account_idle inside_claude_copy \
       cmd_update doctor_update_report update_open_accounts update_all_idle update_quit_all update_wait_install \

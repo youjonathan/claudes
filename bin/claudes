@@ -59,15 +59,31 @@ cmd_list() {
   fi
 }
 
+purge_profile() { # suffix datadir — quit the copy, then delete its data folder only if nothing is using it
+  local suffix="$1" datadir="$2" users
+  stop_datadir "$datadir" || true   # datadir_users below decides
+  users="$(datadir_users "$datadir")" || { echo "ERROR: could not list running processes, so nothing was deleted. Try again."; return 1; }
+  if [ -n "$users" ]; then
+    echo "ERROR: Claude $suffix is still open (process ID $(echo $users)), so nothing was deleted."
+    echo "Quit it (Cmd-Q, or end that process in Activity Monitor), then run: claudes remove $suffix --purge"
+    return 1
+  fi
+  rm -rf "$datadir"
+}
+
 cmd_remove() {
   local suffix="${1:?usage: claudes remove <LETTER> [--purge]}"
   valid_suffix "$suffix" || exit 1
   local prof; prof="$(config_list | awk -v s="$suffix" 'tolower($1)==tolower(s){print $3}')"
-  remove_instance "$suffix" "$prof"
-  config_remove "$suffix"
   if [ "${2:-}" = "--purge" ] && [ -n "$prof" ]; then
-    rm -rf "$HOME/Library/Application Support/$prof"; echo "purged profile: $prof"
+    # data first, then launcher and list row: a refused purge changes nothing, so the same command can be run again
+    purge_profile "$suffix" "$HOME/Library/Application Support/$prof" || exit 1
+    echo "purged profile: $prof"
+    remove_instance "$suffix" ""
+    config_remove "$suffix"
   else
+    remove_instance "$suffix" "$prof"
+    config_remove "$suffix"
     [ -n "$prof" ] && echo "kept profile: $prof (use --purge to delete)"
   fi
   return 0
