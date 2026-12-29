@@ -63,7 +63,7 @@ quits. Treat these as commands that change the real Mac, and run them only when 
 |---|---|
 | `add` | Quits the copy using that profile, replaces `Claude <LETTER>.app` in `/Applications`, rewrites that letter's row in the instances file (`CLAUDES_CONFIG`), restarts the Dock, opens the new app. |
 | `rainbow` | Does the same for R, O, Y, G, B, I and V. An existing launcher with one of those letters is replaced and points at `Claude-Acct-<LETTER>`, whatever profile it used before. |
-| `remove` | Quits that copy, deletes its launcher and its row in the instances file. With `--purge`, also deletes its data folder (login and history), and refuses, deleting nothing, while any process still uses that folder. |
+| `remove` | Quits that copy, deletes its launcher and its row in the instances file. With `--purge`, also deletes its data folder (login and history), and refuses, deleting nothing, while any process still uses that folder, or unless the letter has exactly one row with a safe profile name that no other row uses. A delete that does not finish leaves `<profile>~purging` and the row; the same command finishes it. |
 | `update` | Quits every open account, replaces `/Applications/Claude.app`, reopens the accounts. With nothing new to install it can still open accounts that an earlier update closed. |
 | `watch on`, `watch off` | Adds or removes a launchd helper that runs `update` every 5 minutes, using this checkout's `bin/claudes`. |
 | `install.sh`, `egg` | Point a command on `PATH` at this checkout. |

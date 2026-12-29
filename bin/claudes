@@ -59,29 +59,78 @@ cmd_list() {
   fi
 }
 
-purge_profile() { # suffix datadir — quit the copy, then delete its data folder only if nothing is using it
-  local suffix="$1" datadir="$2" users
-  stop_datadir "$datadir" || true   # datadir_users below decides
-  users="$(datadir_users "$datadir")" || { echo "ERROR: could not list running processes, so nothing was deleted. Try again."; return 1; }
-  if [ -n "$users" ]; then
-    echo "ERROR: Claude $suffix is still open (process ID $(echo $users)), so nothing was deleted."
-    echo "Quit it (Cmd-Q, or end that process in Activity Monitor), then run: claudes remove $suffix --purge"
+purge_folder() { # suffix -> prints the one data folder name that --purge may delete; else says why not and fails
+  local suffix="$1" rows s c prof extra others
+  rows="$(config_list | S="$suffix" LC_ALL=C awk 'tolower($1) == tolower(ENVIRON["S"])')"
+  case "$rows" in
+    '') echo "ERROR: no row for '$suffix' in $CLAUDES_CONFIG, so nothing was changed. Without --purge, remove deletes the launcher." >&2; return 1;;
+    *$'\n'*) echo "ERROR: more than one row for '$suffix' in $CLAUDES_CONFIG, so nothing was changed. Keep one row, then run this again." >&2; return 1;;
+  esac
+  IFS=$' \t' read -r s c prof extra <<<"$rows"
+  if [ -z "$prof" ] || [ -n "$extra" ]; then
+    echo "ERROR: the row for '$suffix' in $CLAUDES_CONFIG needs exactly three fields (letter, color, profile), so nothing was changed." >&2
     return 1
   fi
-  rm -rf "$datadir"
+  valid_profile "$prof" >&2 || { echo "Nothing was changed. Fix the row for '$suffix' in $CLAUDES_CONFIG." >&2; return 1; }
+  others="$(config_list | S="$suffix" P="$prof" LC_ALL=C awk \
+    'tolower($1) != tolower(ENVIRON["S"]) && tolower($3) == tolower(ENVIRON["P"]) { print $1 }')"
+  if [ -n "$others" ]; then
+    echo "ERROR: profile $prof is also used by $(echo $others), so nothing was changed. Remove '$suffix' without --purge to keep the data." >&2
+    return 1
+  fi
+  printf '%s\n' "$prof"
+}
+
+datadir_free() { # suffix datadir — status 0 once nothing uses the folder; waits a few seconds for a closing helper
+  local suffix="$1" datadir="$2" users tries=0
+  while :; do
+    users="$(datadir_users "$datadir")" || { echo "ERROR: could not list running processes, so nothing was deleted. Try again."; return 1; }
+    [ -n "$users" ] || return 0
+    [ "$tries" -lt 5 ] || break
+    tries=$((tries + 1))
+    claudes_sleep 1
+  done
+  in_use_error "$suffix" "$users"
+  return 1
+}
+
+in_use_error() { # suffix pids
+  echo "ERROR: a process is still using the data folder of Claude $1 (process ID $(echo $2)), so nothing was deleted."
+  echo "Quit Claude $1 (Cmd-Q) or end that process in Activity Monitor, then run: claudes remove $1 --purge"
+}
+
+# Quits the copy, then deletes its data folder and launcher. The folder is renamed first, so no account can open
+# on a partly deleted one; the '~' keeps that name from being any account's profile. A stopped or failed delete
+# leaves the renamed folder and the list row, and running the same command again finishes it.
+purge_account() { # suffix datadir
+  local suffix="$1" datadir="$2" aside="$2~purging" users
+  stop_datadir "$datadir" || true   # datadir_free decides
+  datadir_free "$suffix" "$datadir" || return 1
+  rm -rf "$aside" || return 1       # left by an earlier run that did not finish
+  if [ -e "$datadir" ]; then
+    mv "$datadir" "$aside" || return 1
+    # again, for a copy that opened in the meantime
+    if ! users="$(datadir_users "$datadir")" || [ -n "$users" ]; then
+      [ -e "$datadir" ] || mv "$aside" "$datadir"
+      in_use_error "$suffix" "${users:-unknown}"
+      return 1
+    fi
+  fi
+  remove_instance "$suffix" ""
+  rm -rf "$aside" || { echo "ERROR: could not delete all of $aside. Run again: claudes remove $suffix --purge"; return 1; }
 }
 
 cmd_remove() {
-  local suffix="${1:?usage: claudes remove <LETTER> [--purge]}"
+  local suffix="${1:?usage: claudes remove <LETTER> [--purge]}" prof
   valid_suffix "$suffix" || exit 1
-  local prof; prof="$(config_list | awk -v s="$suffix" 'tolower($1)==tolower(s){print $3}')"
-  if [ "${2:-}" = "--purge" ] && [ -n "$prof" ]; then
-    # data first, then launcher and list row: a refused purge changes nothing, so the same command can be run again
-    purge_profile "$suffix" "$HOME/Library/Application Support/$prof" || exit 1
+  if [ "${2:-}" = "--purge" ]; then
+    # the list row goes last: until then the same command can be run again
+    prof="$(purge_folder "$suffix")" || exit 1
+    purge_account "$suffix" "$HOME/Library/Application Support/$prof" || exit 1
     echo "purged profile: $prof"
-    remove_instance "$suffix" ""
     config_remove "$suffix"
   else
+    prof="$(config_list | awk -v s="$suffix" 'tolower($1)==tolower(s){print $3}')"
     remove_instance "$suffix" "$prof"
     config_remove "$suffix"
     [ -n "$prof" ] && echo "kept profile: $prof (use --purge to delete)"

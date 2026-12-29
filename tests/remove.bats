@@ -103,7 +103,7 @@ assert_purged() {
   account_w; main_proc 100; echo 100 >> "$STUCK"
   run "$REPO/bin/claudes" remove W --purge
   [ "$status" -ne 0 ]
-  [[ "$output" == *"still open (process ID 100), so nothing was deleted"* ]]
+  [[ "$output" == *"still using the data folder of Claude W (process ID 100), so nothing was deleted"* ]]
   [[ "$output" == *"claudes remove W --purge"* ]]
   assert_untouched
 }
@@ -176,4 +176,86 @@ assert_purged() {
   [ ! -e "$CLAUDES_APPS_DIR/Claude W.app" ]
   [ -f "$SUP/Claude-Acct-W/Cookies" ]
   ! grep -q '^W' "$CLAUDES_CONFIG"
+}
+
+@test "purge is refused when another row uses the same folder, in any case, and nothing is stopped" {
+  account_w; main_proc 100
+  printf 'P\tblue\tclaude-acct-w\n' >> "$CLAUDES_CONFIG"; cp "$CLAUDES_CONFIG" "$T/before"
+  run "$REPO/bin/claudes" remove W --purge
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"is also used by P, so nothing was changed"* ]]
+  assert_untouched
+  cmp "$T/before" "$CLAUDES_CONFIG"
+  grep -q '^100 ' "$PSFIX"
+}
+
+@test "purge needs exactly one row, with three fields and a safe folder name" {
+  [[ "$HOME" == "$BATS_TEST_TMPDIR"/* ]]
+  account_w; main_proc 100
+  mkdir -p "$HOME/Library/Keep" "$SUP/My" "$SUP/Other"
+  local bad
+  for bad in 'W\tred\t/' 'W\tred\t../Keep' 'W\tred\tMy Work' 'W\tred\t..' 'W\tred' \
+             'W\tred\tClaude-Acct-W\nw\tred\tOther' 'B\tblue\tClaude-Acct-B'; do
+    printf '%b\n' "$bad" > "$CLAUDES_CONFIG"; cp "$CLAUDES_CONFIG" "$T/before"
+    run "$REPO/bin/claudes" remove W --purge
+    echo "row: $bad -> $status $output"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *ERROR* ]]
+    [ -f "$SUP/Claude-Acct-W/Cookies" ]
+    [ -d "$CLAUDES_APPS_DIR/Claude W.app" ]
+    [ -d "$HOME/Library/Keep" ] && [ -d "$SUP/My" ] && [ -d "$SUP/Other" ]
+    cmp "$T/before" "$CLAUDES_CONFIG"
+    grep -q '^100 ' "$PSFIX"
+  done
+}
+
+@test "a delete that stops half way leaves nothing to open on, and the same command finishes it" {
+  account_w; echo history > "$SUP/Claude-Acct-W/History"
+  # rm removes one file of the account's folder and then fails, once
+  cat > "$T/bin/rm" <<'STUB'
+#!/bin/bash
+last="${@: -1}"
+case "$last" in *Claude-Acct-W*)
+  if [ -e "$last/Cookies" ] && [ ! -e "$HOME/broke" ]; then : > "$HOME/broke"; /bin/rm "$last/Cookies"; exit 1; fi;;
+esac
+exec /bin/rm "$@"
+STUB
+  chmod +x "$T/bin/rm"
+  run "$REPO/bin/claudes" remove W --purge
+  [ "$status" -ne 0 ]
+  [ -e "$HOME/broke" ]
+  [ ! -e "$SUP/Claude-Acct-W" ]
+  [ ! -e "$CLAUDES_APPS_DIR/Claude W.app" ]
+  grep -q '^W' "$CLAUDES_CONFIG"
+  run "$REPO/bin/claudes" remove W --purge
+  [ "$status" -eq 0 ]
+  assert_purged
+  [ -z "$(ls "$SUP")" ]
+}
+
+@test "a copy that opens just before the delete gets the folder back and nothing is deleted" {
+  account_w
+  cat > "$T/bin/mv" <<'STUB'
+#!/bin/bash
+/bin/mv "$@"
+case "$1" in */Claude-Acct-W) echo "600 1 $CLAUDES_APP_SRC/Contents/MacOS/Claude --user-data-dir=$1" >> "$PSFIX";; esac
+STUB
+  chmod +x "$T/bin/mv"
+  run "$REPO/bin/claudes" remove W --purge
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"process ID 600"* ]]
+  assert_untouched
+}
+
+@test "purge waits a few seconds for a helper that is still closing" {
+  account_w
+  echo "700 1 $SUP/Claude-Acct-W/helper" >> "$PSFIX"
+  cat > "$T/bin/sleep" <<'STUB'
+#!/bin/bash
+echo x >> "$HOME/sleeps"
+if [ "$(grep -c x "$HOME/sleeps")" -ge 3 ]; then echo "1 0 /sbin/launchd" > "$PSFIX"; fi
+STUB
+  run "$REPO/bin/claudes" remove W --purge
+  [ "$status" -eq 0 ]
+  assert_purged
 }
