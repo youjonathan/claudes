@@ -35,7 +35,7 @@ Commands that change nothing:
 ./bin/claudes update --dry-run
 ```
 
-`update --dry-run` quits, opens and writes nothing. It does ask Anthropic's update service for the
+`update --dry-run` quits, opens and writes nothing. It may ask Anthropic's update service for the
 newest version, and it takes a CPU sample (20 seconds) of open accounts.
 
 `list` and `doctor` are not quite read-only: both create the instances file (`CLAUDES_CONFIG`) if
@@ -61,9 +61,10 @@ quits. Treat these as commands that change the real Mac, and run them only when 
 
 | Command | What it does to the real Mac |
 |---|---|
-| `add`, `rainbow` | Quits the copy using that profile, replaces `Claude <LETTER>.app` in `/Applications`, restarts the Dock, opens the new app. |
-| `remove` | Quits that copy and deletes its launcher. With `--purge`, also deletes its data folder (login and history). |
-| `update` | Quits every open account, replaces `/Applications/Claude.app`, reopens the accounts. |
+| `add` | Quits the copy using that profile, replaces `Claude <LETTER>.app` in `/Applications`, rewrites that letter's row in the instances file (`CLAUDES_CONFIG`), restarts the Dock, opens the new app. |
+| `rainbow` | Does the same for R, O, Y, G, B, I and V. An existing launcher with one of those letters is replaced and points at `Claude-Acct-<LETTER>`, whatever profile it used before. |
+| `remove` | Quits that copy, deletes its launcher and its row in the instances file. With `--purge`, also deletes its data folder (login and history), even if the app did not quit. Never pass a letter that contains a dot: it is used as a pattern and removes other rows too (`add` has the same fault). |
+| `update` | Quits every open account, replaces `/Applications/Claude.app`, reopens the accounts. With nothing new to install it can still open accounts that an earlier update closed. |
 | `watch on`, `watch off` | Adds or removes a launchd helper that runs `update` every 5 minutes, using this checkout's `bin/claudes`. |
 | `install.sh`, `egg` | Point a command on `PATH` at this checkout. |
 
@@ -77,8 +78,8 @@ Tests must never touch real Claude processes, `/Applications`, launchd or the re
 - Put stub `ps`, `kill`, `launchctl`, `curl` and so on first on `PATH`, or replace the wrapper
   functions (`claudes_open`, `claudes_sleep`, `claudes_now`, `claudes_notify`).
 - `lib/instance.sh`, and `list` and `remove` in `bin/claudes`, use `$HOME/Library` directly, and
-  `instance.sh` also calls `open`, `killall Dock` and `lsregister`. A test that reaches them needs
-  a temp `HOME` and stand-ins for those calls.
+  `instance.sh` also calls `open`, `killall Dock` and `lsregister` (by its full path, so a stub on
+  `PATH` does not catch it). A test that reaches them needs a temp `HOME` and stand-ins for those calls.
 
 ## Writing code here
 
@@ -97,7 +98,7 @@ Tests must never touch real Claude processes, `/Applications`, launchd or the re
 | `lib/config.sh` | Reads and writes the list of instances | none of its own |
 | `lib/instance.sh` | Builds and removes a launcher app | none |
 | `lib/procs.sh` | Finds and stops one account's processes | `procs.bats` |
-| `lib/update_detect.sh` | Read-only facts: versions, Claude's installer state, which accounts are idle | `update_detect.bats` |
+| `lib/update_detect.sh` | Facts for the update flow: versions, Claude's installer state, which accounts are idle | `update_detect.bats` |
 | `lib/release.sh` | Finds, downloads and verifies the newest Claude | `release.bats` |
 | `lib/install.sh` | Installs the verified app, backs up, rolls back | `install.bats` |
 | `lib/update.sh` | The `update` flow: wait, quit, install, reopen; lock and recovery; `doctor` report | `update.bats` |
