@@ -14,7 +14,8 @@ For Claude accounts you legitimately hold. No Anthropic binaries are redistribut
 
 ## Install
 
-Requirements: macOS, and the Xcode Command Line Tools (`xcode-select --install`).
+Requirements: macOS, Claude Desktop installed in `/Applications`, and the Xcode Command Line Tools
+(`xcode-select --install`).
 
 ```bash
 git clone https://github.com/youjonathan/claudes.git
